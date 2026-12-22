@@ -1,6 +1,7 @@
 package util
 
 import (
+	"cmp"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -41,7 +42,15 @@ func (f *OSFileSystem) ReadFile(name string) ([]byte, error) {
 }
 
 func (f *OSFileSystem) Walk(root string, fn filepath.WalkFunc) error {
-	return filepath.Walk(root, fn)
+	// Unlike filepath.Walk, WalkDir lists a directory after fn has seen it, so
+	// what is created there once fn watches it is either listed or an event.
+	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if d == nil {
+			return fn(path, nil, err)
+		}
+		info, infoErr := d.Info()
+		return fn(path, info, cmp.Or(err, infoErr))
+	})
 }
 
 func (f *OSFileSystem) Remove(name string) error {

@@ -251,3 +251,17 @@ func TestArrayType(t *testing.T) {
 	assert.Equal(t, "a", a[0])
 	assert.Equal(t, "b", a[1])
 }
+
+func TestOSFileSystem_WalkFindsWhatIsCreatedDuringTheVisit(t *testing.T) {
+	root := t.TempDir()
+	created := filepath.Join(root, "created")
+	var visited []string
+	assert.NoError(t, NewOSFileSystem().Walk(root, func(path string, _ os.FileInfo, err error) error {
+		visited = append(visited, path)
+		if path == root {
+			return os.Mkdir(created, 0o755)
+		}
+		return err
+	}))
+	assert.Equal(t, []string{root, created}, visited)
+}
