@@ -2,6 +2,7 @@ package cmdwrap
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"runtime"
 	"sync/atomic"
@@ -367,6 +368,36 @@ func TestCommandWrapperRunUsesProcessManagerForContextCancellation(t *testing.T)
 	}
 
 	assert.True(t, pm.cancelCalled.Load(), "context cancellation should use ProcessManager.CancelProcess")
+}
+
+func TestCommandWrapperRunKillsOnceAndWaitsForExit(t *testing.T) {
+	pm := &countingProcessManager{ProcessManager: DefaultProcessManager()}
+	run := config.RunCommands{{Command: os.Args[0], Args: []string{"-test.run=^TestSleepingHelperProcess$"}}}
+	cmds, err := ParseAllCommandsWithProcessManager(run, "task", zap.NewNop(), nil, "", idgen.NewGenIDInterpolator(), pm)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(300*time.Millisecond, cancel)
+	require.NoError(t, cmds[0].Run(ctx, append(os.Environ(), "ASYNK_SLEEPING_HELPER=1"), NewWrapLogger([]string{"task"})))
+	assert.EqualValues(t, 1, pm.cancels.Load())
+	assert.NotNil(t, cmds[0].cmd.ProcessState, "the process has exited, so its port is free")
+}
+
+type countingProcessManager struct {
+	ProcessManager
+	cancels atomic.Int32
+}
+
+func (m *countingProcessManager) CancelProcess(cmd *exec.Cmd) error {
+	m.cancels.Add(1)
+	return m.ProcessManager.CancelProcess(cmd)
+}
+
+func TestSleepingHelperProcess(t *testing.T) {
+	if os.Getenv("ASYNK_SLEEPING_HELPER") == "" {
+		t.Skip("runs in TestCommandWrapperRunKillsOnceAndWaitsForExit")
+	}
+	time.Sleep(10 * time.Second)
 }
 
 func TestCommandWrapperCancelViaDirectCall(t *testing.T) {

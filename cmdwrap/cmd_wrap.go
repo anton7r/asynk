@@ -148,18 +148,13 @@ func (cmdWrap *CommandWrapper) Run(ctx context.Context, env []string, logWrap *W
 		return fmt.Errorf("error starting task %s: %v", cmdWrap.taskId, err)
 	}
 
-	wait := make(chan error)
-
-	go func() {
-		wait <- cmdWrap.wait()
-	}()
-
-	select {
-	case <-ctx.Done():
-		return cmdWrap.Cancel()
-	case err := <-wait:
-		return err
+	// cmd.Cancel stops the process when ctx ends. Wait for it to exit, so that
+	// the task's next run finds its port free.
+	err = cmdWrap.wait()
+	if ctx.Err() != nil {
+		return nil // stopped on purpose
 	}
+	return err
 }
 
 func (cmdWrap *CommandWrapper) Cancel() error {
