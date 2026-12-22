@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
 	"sync"
 	"syscall"
 
@@ -21,7 +22,12 @@ import (
 var Version = "dev"
 
 func main() {
+	if len(os.Args) > 1 && slices.Contains([]string{"build", "status", "logs"}, os.Args[1]) {
+		os.Exit(runCommand(workingDir(), os.Args[1:], os.Stdout, os.Stderr))
+	}
+
 	// Parse command line flags
+	manual := flag.Bool("manual", false, "Build on `asynk build` or Enter instead of when files change")
 	runOnce := flag.Bool("once", false, "Run all tasks once and exit without watching for file changes")
 	flag.Parse()
 
@@ -74,6 +80,16 @@ func main() {
 		}
 	}
 
+	// Before the runner starts to watch, so that these files are no change
+	var commands *control
+	if !*runOnce {
+		if commands, err = openControl(configuration.ConfigDir); err != nil {
+			log.Error("asynk build, status and logs will not work", zap.Error(err))
+		} else {
+			defer commands.close()
+		}
+	}
+
 	// Create a new application state
 	platform := util.NewPlatform()
 	runner := NewRunner(configuration, log, *runOnce, platform)
@@ -91,7 +107,19 @@ func main() {
 		log.Info("Press Ctrl+C to stop Asynk.")
 
 		if watchCtx.Err() == nil {
-			go runner.Start()
+			runner.build.manual, runner.build.open = *manual, true
+			go func() {
+				runner.Start()
+				if commands != nil {
+					go commands.serve(runner)
+				}
+				if *manual {
+					report, _ := runner.Build() // the first run of all tasks
+					fmt.Println(report)
+					allowBackgroundStdin()
+					buildOnEnter(os.Stdin, runner)
+				}
+			}()
 		}
 
 		<-watchCtx.Done()
@@ -163,4 +191,12 @@ func cancelWhenDone(ctx, stopCtx context.Context, cancel context.CancelFunc) {
 		case <-stopCtx.Done():
 		}
 	}()
+}
+
+func workingDir() string {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "."
+	}
+	return dir
 }

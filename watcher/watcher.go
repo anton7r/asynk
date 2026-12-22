@@ -543,3 +543,22 @@ func (w *Watcher) propagateEvents(delay time.Duration, changeId int64) {
 	w.propagateChangeEvent(w.aggregator.aggregated)
 	w.aggregator.aggregated = make(map[string]AggregatedEvent)
 }
+
+// Flush propagates the changes seen so far without waiting for more.
+func (w *Watcher) Flush() {
+	w.aggregator.aggregatorLock.Lock()
+	defer w.aggregator.aggregatorLock.Unlock()
+	if len(w.aggregator.aggregated) == 0 {
+		return
+	}
+	w.aggregator.changeId++ // cancels the delayed propagation
+	w.propagateChangeEvent(w.aggregator.aggregated)
+	w.aggregator.aggregated = make(map[string]AggregatedEvent)
+}
+
+// Pending tells whether changes wait to be propagated.
+func (w *Watcher) Pending() bool {
+	w.aggregator.aggregatorLock.Lock()
+	defer w.aggregator.aggregatorLock.Unlock()
+	return len(w.aggregator.aggregated) > 0
+}

@@ -74,6 +74,8 @@ type Runner struct {
 	readinessPollers    map[string]context.CancelFunc
 	readinessGeneration map[string]int64
 	readinessReady      map[string]int64
+	logs                *logBuffer
+	build               buildState
 }
 
 // RunnerDeps holds all injectable infrastructure dependencies for the Runner.
@@ -148,7 +150,10 @@ func NewRunnerWithDeps(configuration *config.Config, log *zap.Logger, runOnce bo
 		readinessPollers:    make(map[string]context.CancelFunc),
 		readinessGeneration: make(map[string]int64),
 		readinessReady:      make(map[string]int64),
+		logs:                &logBuffer{runs: make(map[string]int)},
 	}
+	runner.build.tasks = make(map[string]*taskRun)
+	runner.build.held = make(map[string]watcher.AggregatedEvent)
 
 	taskIds := make([]string, 0, len(configuration.Tasks))
 	for taskId := range configuration.Tasks {
@@ -166,7 +171,7 @@ func NewRunnerWithDeps(configuration *config.Config, log *zap.Logger, runOnce bo
 		runner.watch, err = watcher.NewWatcherWithDepsAndOptions(
 			log,
 			watchableDirectories,
-			runner.onFileChange,
+			runner.onWatchedChange,
 			deps.FS,
 			nil,
 			watcher.WatcherOptions{
@@ -184,6 +189,7 @@ func NewRunnerWithDeps(configuration *config.Config, log *zap.Logger, runOnce bo
 	}
 
 	runner.wrapLogger = cmdwrap.NewWrapLogger(taskIds)
+	runner.wrapLogger.OnLine = runner.logs.add
 
 	var err error
 	runner.env, err = godotenv.Read(configuration.Shared.EnvFiles...)
@@ -221,11 +227,11 @@ func (runner *Runner) Stop() {
 }
 
 func (runner *Runner) stopRunningTasks() {
-	// First, signal all running tasks to stop
 	runner.RunningTaskMutex.Lock()
 	runningTasks := slices.Clone(runner.RunningTasks) // finished tasks leave the list meanwhile
 	runner.RunningTaskMutex.Unlock()
 
+	// First, signal all running tasks to stop
 	for _, runningTask := range runningTasks {
 		runningTask.StopGracefully()
 	}
@@ -474,6 +480,7 @@ func (runner *Runner) onTaskStart(runningTask *task.RunningTask) {
 }
 
 func (runner *Runner) onTaskFinished(taskIdentifier string, errored bool) {
+	runner.build.taskFinished(taskIdentifier, errored)
 	runner.RunningTaskMutex.Lock()
 	runner.RunningTasks = task.RemoveRunningTask(runner.RunningTasks, taskIdentifier)
 	runningCount := len(runner.RunningTasks)
@@ -620,6 +627,7 @@ func (runner *Runner) startScheduledTasks() {
 			if runner.canStartTask(scheduledTask) {
 				selectedTaskID = taskId
 				selectedTask = scheduledTask
+				runner.build.starting.Add(1)
 				delete(runner.ScheduledTasks, taskId)
 				break
 			}
@@ -634,6 +642,7 @@ func (runner *Runner) startScheduledTasks() {
 		}
 
 		runner.startScheduledTask(selectedTaskID, selectedTask)
+		runner.build.starting.Add(-1)
 	}
 }
 
@@ -674,6 +683,8 @@ func (runner *Runner) startScheduledTask(taskId string, scheduledTask *Scheduled
 	}
 
 	runner.recordTaskStartTime(taskId)
+	runner.logs.startRun(taskId)
+	runner.build.taskStarted(taskId)
 	newTask := runner.startTaskAsync(&ScheduledTask{TaskConfiguration: preparedTaskConfig}, globalEnv)
 	if newTask != nil {
 		runner.recordStartedRebuildSuppressionTask(taskId)

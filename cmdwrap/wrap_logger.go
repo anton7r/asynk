@@ -12,6 +12,8 @@ type WrapLogger struct {
 	taskIds         []string
 	taskColors      map[string]*color.Color
 	maxTaskIdLength int
+	// OnLine also gets every line.
+	OnLine func(taskId, message string)
 }
 
 func NewWrapLogger(taskIds []string) *WrapLogger {
@@ -28,6 +30,9 @@ func NewWrapLogger(taskIds []string) *WrapLogger {
 }
 
 func (logger *WrapLogger) log(taskId string, message string) {
+	if logger.OnLine != nil {
+		logger.OnLine(taskId, message)
+	}
 	taskColor, ok := logger.taskColors[taskId]
 	if !ok {
 		logger.taskColors[taskId] = color.RGB(generateRgbColor(taskId))

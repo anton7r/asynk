@@ -27,6 +27,7 @@ dependency array.
 - Supports per-task working directories.
 - Supports env files and per-task environment variables.
 - Watches newly created directories after startup.
+- Builds on command instead of on every change with `--manual`, and answers `asynk build`, `status` and `logs`.
 
 ## Installation
 
@@ -206,6 +207,23 @@ asynk
   ```sh
   asynk --once
   ```
+
+- `--manual`: Keep file changes until you press Enter in asynk's window or run `asynk build`, instead of building whenever a file changes.
+
+### Commands for a running asynk
+
+Run these in the folder of `asynk.yaml` or below it, while asynk runs there. They suit scripts and coding agents, which can keep asynk in the background and read only the output they need. asynk leaves its address for them in `.asynk/`, which Git ignores.
+
+- `asynk build`: Builds all changes so far and waits until the new version runs, and is ready if it has a [readiness check](#readiness-gated-consumers). When a task fails, it prints only that task's output and exits with 1. Without changes, it runs failed tasks again. Without `--manual`, it waits for the automatic build.
+- `asynk status`: What runs, and whether changes wait for a build.
+- `asynk logs`: The latest 50 log entries. `--errors`, `--grep <pattern>`, `--task <id>` and `--since-build` narrow them down, and `-n <count>` shows more.
+
+For a project where agents work, add this to its `AGENTS.md`:
+
+```markdown
+Run the app with `asynk --manual` in the background. After your edits, run `asynk build` before you try the app: it prints
+compile errors, or returns when the new version is up. Read logs with `asynk logs --errors` or `asynk logs --grep <text>`.
+```
 
 ## Managed ports and service exports
 
