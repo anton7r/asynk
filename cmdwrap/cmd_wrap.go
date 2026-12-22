@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/anton7r/asynk/config"
 	"github.com/anton7r/asynk/util"
@@ -33,6 +34,7 @@ type CommandWrapper struct {
 	readCloser               io.ReadCloser
 	writeCloser              io.WriteCloser
 	procMgr                  ProcessManager
+	outputRead               chan struct{}
 }
 
 func parseCommand(
@@ -349,6 +351,15 @@ func (cmdWrap *CommandWrapper) wait() error {
 		}
 	}
 
+	// The last output, such as why the command failed, may not be read yet. A
+	// process that the command left behind can keep the pipe open.
+	if cmdWrap.outputRead != nil {
+		select {
+		case <-cmdWrap.outputRead:
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+
 	if cmdWrap.readCloser != nil {
 		closeErr := cmdWrap.readCloser.Close()
 		if closeErr != nil && err == nil {
@@ -367,7 +378,9 @@ func (cmdWrap *CommandWrapper) wait() error {
 }
 
 func (cmdWrap *CommandWrapper) readOutput(wrapLog *WrapLogger) {
+	cmdWrap.outputRead = make(chan struct{})
 	go func() {
+		defer close(cmdWrap.outputRead)
 		scanner := bufio.NewScanner(cmdWrap.readCloser)
 		for scanner.Scan() {
 			line := scanner.Text()

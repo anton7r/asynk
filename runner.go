@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -221,13 +222,17 @@ func (runner *Runner) Stop() {
 
 func (runner *Runner) stopRunningTasks() {
 	// First, signal all running tasks to stop
-	for _, runningTask := range runner.RunningTasks {
+	runner.RunningTaskMutex.Lock()
+	runningTasks := slices.Clone(runner.RunningTasks) // finished tasks leave the list meanwhile
+	runner.RunningTaskMutex.Unlock()
+
+	for _, runningTask := range runningTasks {
 		runningTask.StopGracefully()
 	}
 
 	// Then, wait for all tasks to actually exit.
 	// This ensures processes are fully reaped before we return.
-	for _, runningTask := range runner.RunningTasks {
+	for _, runningTask := range runningTasks {
 		runningTask.Wait()
 	}
 }
@@ -416,7 +421,7 @@ func (runner *Runner) getMatchedFileChangesForTask(
 			zap.String("file", file),
 		)
 
-		normalizedFile := normalizePathSlashes(file)
+		normalizedFile := normalizeFingerprintPath(file)
 		if pathMatchesAny(taskConfig.Exclude, file, normalizedFile) {
 			runner.log.Debug("File excluded from task", zap.String("file", file))
 			continue
